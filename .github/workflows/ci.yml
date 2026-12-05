@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-build:
+    name: Spring Boot 3 API (Java 17)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+
+      - name: Package Spring Boot JAR
+        run: mvn -B package
+
+      - name: Smoke test H2 demo API startup
+        run: |
+          SPRING_PROFILES_ACTIVE=demo SERVER_PORT=18080 java -jar target/sp-computers-api-1.0.0.jar &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18080/actuator/health | grep -q '"status":"UP"'; then
+              curl -sf "http://127.0.0.1:18080/api/products?size=5" | grep -q '"content"'
+              echo "Spring Boot demo API healthy and serving seeded catalog."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Backend failed health check within 60s"
+          exit 1
+
+  frontend-build:
+    name: React 19 & Vite 8 Storefront
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint with oxlint
+        run: pnpm run lint
+
+      - name: Build production bundle (Vite)
+        run: pnpm run build
